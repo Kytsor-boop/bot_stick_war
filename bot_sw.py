@@ -21,7 +21,7 @@ sheet = gc.open(SHEET_NAME).sheet1
 
 # ดึงข้อมูลทั้งหมดจากตารางมาเก็บในตัวแปร data_info
 def load_data():
-    return sheet.get_all_records()
+    return sheet.get_all_records(numericise_ignore=['all'])
 
 data_info = load_data()
 
