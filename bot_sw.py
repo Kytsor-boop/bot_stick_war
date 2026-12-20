@@ -39,7 +39,8 @@ MEMBER_ROLE_ID = 945503570747334676       # ยศที่แจกอัตโ
 async def on_ready():
     # ไม่ sync ที่นี่แล้ว เพื่อเลี่ยง Rate Limit 429 ตอนรีสตาร์ท
     # ถ้าเพิ่ม/แก้ slash command ให้พิมพ์ !sync ในเซิร์ฟเวอร์ (เฉพาะเจ้าของบอท)
-    print("Bot Online!")
+    print(f"Bot Online! ล็อกอินเป็น: {bot.user} (ID: {bot.user.id})")
+    print("อยู่ในเซิร์ฟเวอร์:", [g.name for g in bot.guilds])
 
 
 ########### คำสั่ง !sync (เฉพาะเจ้าของบอท) #############
