@@ -1,4 +1,5 @@
 ############# import ###############
+import asyncio
 import discord
 from discord.ext import commands
 from discord import app_commands
@@ -15,13 +16,14 @@ if creds_env:
 else:
     gc = gspread.service_account(filename="credentials.json")
 
-# 1. เปลี่ยนเป็นชื่อไฟล์ Google Sheets ของคุณ
 SHEET_NAME = "data_info_sw"
 sheet = gc.open(SHEET_NAME).sheet1
+
 
 # ดึงข้อมูลทั้งหมดจากตารางมาเก็บในตัวแปร data_info
 def load_data():
     return sheet.get_all_records(numericise_ignore=['all'])
+
 
 data_info = load_data()
 
@@ -29,79 +31,87 @@ data_info = load_data()
 bot = commands.Bot(command_prefix="!", intents=discord.Intents.all())
 TOKEN = os.getenv("TOKEN")
 
+PROFILE_CHANNEL_ID = 1570753773578494132  # ห้องส่ง Embed โปรไฟล์
+MEMBER_ROLE_ID = 945503570747334676       # ยศที่แจกอัตโนมัติ
+
+
 @bot.event
 async def on_ready():
+    # ไม่ sync ที่นี่แล้ว เพื่อเลี่ยง Rate Limit 429 ตอนรีสตาร์ท
+    # ถ้าเพิ่ม/แก้ slash command ให้พิมพ์ !sync ในเซิร์ฟเวอร์ (เฉพาะเจ้าของบอท)
     print("Bot Online!")
-    await bot.tree.sync()
+
+
+########### คำสั่ง !sync (เฉพาะเจ้าของบอท) #############
+@bot.command(name="sync")
+@commands.is_owner()
+async def sync_commands(ctx: commands.Context):
+    synced = await bot.tree.sync()
+    await ctx.send(f"✅ Sync สำเร็จ {len(synced)} คำสั่ง")
 
 
 ########### คำสั่งกรอกข้อมูลครั้งแรก #############
 @bot.tree.command(name="create_profile", description="สร้างโปรไฟล์ Server ครั้งแรก เพื่อให้ทุกคนรู้จักเรามากขึ้น")
+@app_commands.guild_only()
 @app_commands.describe(
     nickname="ใส่ชื่อเล่นของเรา",
     name_id="บอกชื่อ ID ของเรา ชื่อ ID ของเราจะอยู่หน้า #",
     code_id="บอกรหัส ID ของเรา รหัส ID ของเราจะอยู่หลัง #",
     set_password="กำหนดรหัส 4 ตัว เอาไว้ยืนยันตอนเปลี่ยน ID เรา"
 )
-
-async def set_data_info(interation: discord.Interaction, nickname: str, name_id: str, code_id: str, set_password: str):
+async def set_data_info(interaction: discord.Interaction, nickname: str, name_id: str, code_id: str, set_password: str):
+    await interaction.response.defer(ephemeral=True)
 
     # 1. เช็คก่อนว่าคนนี้เคยสร้างโปรไฟล์ไปแล้วหรือยัง
     for user in data_info:
-        if str(user.get("discord_user_id")) == str(interation.user.id):
-            await interation.response.send_message(
+        if str(user.get("discord_user_id")) == str(interaction.user.id):
+            await interaction.followup.send(
                 f"❌ คุณมีโปรไฟล์อยู่แล้ว! (User ID ของคุณคือ **{user.get('user_id')}**) หากต้องการเปลี่ยนชื่อในเกมให้ใช้คำสั่ง `/change_id`",
                 ephemeral=True
             )
             return
 
-    chanel = bot.get_channel(1570753773578494132) # ID ห้องของ Dis หลัก
+    channel = bot.get_channel(PROFILE_CHANNEL_ID)
 
-    # 2. สร้าง ID ให้ผู้ใช้
+    # 2. สร้าง ID ให้ผู้ใช้ (สุ่ม 1000-9999 ไม่ซ้ำ)
+    existing_ids = {int(u.get("user_id", 0)) for u in data_info}
     while True:
         new_id: int = randint(1000, 9999)
-        id_is_duplicate = False
-        for user in data_info:
-            if int(user.get("user_id", 0)) == new_id:
-                id_is_duplicate = True
-                break
-        if not id_is_duplicate:
+        if new_id not in existing_ids:
             break
 
     member_count = len(data_info) + 1
 
     embed = discord.Embed(
         title=f"Welcome to My Server #{member_count}",
-        description=f"บันทึกข้อมูลเรียบร้อยแล้ว {interation.user.mention}",
+        description=f"บันทึกข้อมูลเรียบร้อยแล้ว {interaction.user.mention}",
         color=0x005A9C,
         timestamp=discord.utils.utcnow()
     )
-
     embed.add_field(name="ID ผู้ใช้ : ", value=f"{new_id}")
     embed.add_field(name="ชื่อเล่น : ", value=f"{nickname}")
     embed.add_field(name="ID Game Stick War Saga: ", value=f"{name_id}#{code_id}", inline=False)
-    embed.set_thumbnail(url=interation.user.display_avatar.url)
+    embed.set_thumbnail(url=interaction.user.display_avatar.url)
 
-    ROLE_ID = 945503570747334676
-    role = interation.guild.get_role(ROLE_ID)
-
-    if role and role not in interation.user.roles:
+    # 3. แจกยศ
+    role = interaction.guild.get_role(MEMBER_ROLE_ID)
+    if role and role not in interaction.user.roles:
         try:
-            await interation.user.add_roles(role)
+            await interaction.user.add_roles(role)
         except discord.Forbidden:
             print('Error: บอทแจกยศไม่ได้ (เช็คสิทธิ์ Manage Roles หรือลำดับยศบอท)')
 
-    # ส่ง Embed ลงห้องและเก็บ Message ID (เหลือแค่อันเดียว)
+    # 4. ส่ง Embed ลงห้องและเก็บ Message ID
     msg_id_str = ""
-    if chanel:
-        msg = await chanel.send(embed=embed)
+    if channel:
+        msg = await channel.send(embed=embed)
         msg_id_str = str(msg.id)
 
-    # บันทึกลงหน่วยความจำ (data_info)
+    # 5. บันทึกลงหน่วยความจำ (data_info)
     data_info.append(
         {
             "user_id": new_id,
-            "discord_user_id": str(interation.user.id),
+            "discord_user_id": str(interaction.user.id),
             "nickname": nickname,
             "name_id": name_id,
             "code_id": code_id,
@@ -110,11 +120,12 @@ async def set_data_info(interation: discord.Interaction, nickname: str, name_id:
         }
     )
 
-    # บันทึกลง Google Sheets เรียงตามคอลัมน์ A ถึง G
-    sheet.append_row(
+    # 6. บันทึกลง Google Sheets (คอลัมน์ A-G) รันใน thread เพื่อไม่ให้บล็อกบอท
+    await asyncio.to_thread(
+        sheet.append_row,
         [
             new_id,
-            str(interation.user.id),
+            str(interaction.user.id),
             nickname,
             name_id,
             code_id,
@@ -124,7 +135,11 @@ async def set_data_info(interation: discord.Interaction, nickname: str, name_id:
         value_input_option="RAW"
     )
 
-    await interation.response.send_message(f"✅ บันทึกข้อมูลแล้ว! รหัสประจำตัว (User ID) ของคุณคือ **{new_id}**", ephemeral=True)
+    await interaction.followup.send(
+        f"✅ บันทึกข้อมูลแล้ว! รหัสประจำตัว (User ID) ของคุณคือ **{new_id}**",
+        ephemeral=True
+    )
+
 
 ################### คำสั่งเปลี่ยน ID GAME ###################
 @bot.tree.command(name="change_id", description="เปลี่ยน ID Game ของเราเมื่อเราเปลี่ยนชื่อในเกมแล้ว")
@@ -135,22 +150,28 @@ async def set_data_info(interation: discord.Interaction, nickname: str, name_id:
     password="กรอกรหัสยืนยัน"
 )
 async def change_id(interaction: discord.Interaction, user_id: int, new_name_id: str, new_code_id: str, password: str):
+    await interaction.response.defer(ephemeral=True)
 
-    # วนลูปโดยนับเลขแถวใน Sheets ไปด้วย (เริ่มแถว 2 เพราะแถว 1 เป็นหัวตาราง)
+    # เริ่มแถว 2 เพราะแถว 1 เป็นหัวตาราง
     for row_idx, user in enumerate(data_info, start=2):
 
-        if ((int(user.get('user_id', 0)) == user_id) and 
-            (str(user.get('discord_user_id')) == str(interaction.user.id)) and 
-            (str(user.get('password')) == str(password))):
+        if ((int(user.get('user_id', 0)) == user_id) and
+                (str(user.get('discord_user_id')) == str(interaction.user.id)) and
+                (str(user.get('password')) == str(password))):
 
             user['name_id'] = new_name_id
             user['code_id'] = new_code_id
 
-            # อัปเดตข้อมูลใน Google Sheets เฉพาะช่อง D (name_id) และ E (code_id) ของแถวนั้น
-            sheet.update(range_name=f"D{row_idx}:E{row_idx}", values=[[new_name_id, new_code_id]], value_input_option="RAW")
+            # อัปเดตเฉพาะช่อง D (name_id) และ E (code_id) ของแถวนั้น
+            await asyncio.to_thread(
+                sheet.update,
+                range_name=f"D{row_idx}:E{row_idx}",
+                values=[[new_name_id, new_code_id]],
+                value_input_option="RAW"
+            )
 
             # แก้ไขข้อความ Embed เดิมในห้อง
-            channel = bot.get_channel(1570753773578494132)
+            channel = bot.get_channel(PROFILE_CHANNEL_ID)
             msg_id = user.get('message_id')
 
             if channel and msg_id:
@@ -158,7 +179,7 @@ async def change_id(interaction: discord.Interaction, user_id: int, new_name_id:
                     old_msg = await channel.fetch_message(int(msg_id))
 
                     new_embed = discord.Embed(
-                        title=old_msg.embeds[0].title if old_msg.embeds else "ข้อมูลสมาชิก", 
+                        title=old_msg.embeds[0].title if old_msg.embeds else "ข้อมูลสมาชิก",
                         description=f"อัปเดตข้อมูลล่าสุดแล้ว {interaction.user.mention}",
                         color=0x00FF00,
                         timestamp=discord.utils.utcnow()
@@ -173,16 +194,17 @@ async def change_id(interaction: discord.Interaction, user_id: int, new_name_id:
                 except discord.NotFound:
                     print("หาข้อความเก่าไม่เจอ อาจถูกลบไปแล้ว")
 
-            await interaction.response.send_message(
-                f"✅ อัปเดตข้อมูลสำเร็จ! ID Game ใหม่ของคุณคือ: **{new_name_id}#{new_code_id}**", 
+            await interaction.followup.send(
+                f"✅ อัปเดตข้อมูลสำเร็จ! ID Game ใหม่ของคุณคือ: **{new_name_id}#{new_code_id}**",
                 ephemeral=True
             )
             return
 
-    await interaction.response.send_message(
-        "❌ ข้อมูลไม่ถูกต้อง! กรุณาตรวจสอบ ID Profile และรหัสผ่านของคุณ หรือคุณไม่มีสิทธิ์แก้ไขข้อมูลนี้", 
+    await interaction.followup.send(
+        "❌ ข้อมูลไม่ถูกต้อง! กรุณาตรวจสอบ ID Profile และรหัสผ่านของคุณ หรือคุณไม่มีสิทธิ์แก้ไขข้อมูลนี้",
         ephemeral=True
     )
+
 
 ################# คำสั่งโชว์ ID GAME ######################
 @bot.tree.command(name="show_id_game", description="แสดงไอดีเกม Stick War Saga")
@@ -204,6 +226,7 @@ async def show_id_game(interaction: discord.Interaction, user_id: int):
 
     await interaction.response.send_message("❌ User ID ไม่ถูกต้อง!", ephemeral=True)
 
+
 ################# ดึงรหัสส่งแชทส่วนตัว ######################
 @bot.tree.command(name="get_password", description="กรณีที่เราลืมรหัสผ่าน สามารถใช้คำสั่งนี้ดึงรหัสผ่านของเราได้")
 @app_commands.describe(
@@ -223,6 +246,8 @@ async def get_my_password(interaction: discord.Interaction, user_id: int):
 
     await interaction.response.send_message("❌ User ID ไม่ถูกต้อง หรือคุณไม่ใช่เจ้าของบัญชีนี้!", ephemeral=True)
 
+
+# ถ้าย้ายไปรันบน VPS ลบบรรทัดนี้ได้ (ไม่ต้องใช้ Flask/cron-job.org อีก)
 my_server.server_on()
 
 bot.run(TOKEN)
