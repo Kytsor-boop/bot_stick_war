@@ -1,0 +1,9 @@
+# ความลับ ห้ามขึ้น GitHub
+.env
+credentials.json
+
+# Python
+venv/
+.venv/
+__pycache__/
+*.pyc

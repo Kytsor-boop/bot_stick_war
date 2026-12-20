@@ -9,6 +9,13 @@ import json
 import os
 from random import randint
 
+# โหลดค่าจากไฟล์ .env (ใช้ตอนรันในเครื่อง) บน Render ไม่มีไฟล์นี้ก็ไม่เป็นไร
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
 ########### เชื่อมต่อ Google Sheets ###############
 creds_env = os.getenv("GOOGLE_CREDENTIALS")
 if creds_env:
@@ -16,7 +23,7 @@ if creds_env:
 else:
     gc = gspread.service_account(filename="credentials.json")
 
-SHEET_NAME = "data_info_sw"
+SHEET_NAME = os.getenv("SHEET_NAME", "data_info_sw")
 sheet = gc.open(SHEET_NAME).sheet1
 
 
@@ -31,24 +38,43 @@ data_info = load_data()
 bot = commands.Bot(command_prefix="!", intents=discord.Intents.all())
 TOKEN = os.getenv("TOKEN")
 
-PROFILE_CHANNEL_ID = 1570753773578494132  # ห้องส่ง Embed โปรไฟล์
-MEMBER_ROLE_ID = 945503570747334676       # ยศที่แจกอัตโนมัติ
+# ค่าตั้งค่าอ่านจาก env (ถ้าไม่ตั้ง จะใช้ค่าเริ่มต้นของบอทหลัก)
+PROFILE_CHANNEL_ID = int(os.getenv("PROFILE_CHANNEL_ID", "1570753773578494132"))  # ห้องส่ง Embed โปรไฟล์
+MEMBER_ROLE_ID = int(os.getenv("MEMBER_ROLE_ID", "945503570747334676"))           # ยศที่แจกอัตโนมัติ
+
+# ตั้งเฉพาะบอททดสอบ: ใส่ ID เซิร์ฟเวอร์ทดสอบ เพื่อ sync คำสั่งเข้าเซิร์ฟเวอร์นั้นทันทีตอนบอทเปิด
+# บอทหลักไม่ต้องตั้งค่านี้ (จะไม่ sync อัตโนมัติ)
+TEST_GUILD_ID = os.getenv("TEST_GUILD_ID")
+
+
+async def sync_to_test_guild() -> int:
+    guild = discord.Object(id=int(TEST_GUILD_ID))
+    bot.tree.copy_global_to(guild=guild)
+    synced = await bot.tree.sync(guild=guild)
+    return len(synced)
 
 
 @bot.event
 async def on_ready():
-    # ไม่ sync ที่นี่แล้ว เพื่อเลี่ยง Rate Limit 429 ตอนรีสตาร์ท
-    # ถ้าเพิ่ม/แก้ slash command ให้พิมพ์ !sync ในเซิร์ฟเวอร์ (เฉพาะเจ้าของบอท)
     print(f"Bot Online! ล็อกอินเป็น: {bot.user} (ID: {bot.user.id})")
     print("อยู่ในเซิร์ฟเวอร์:", [g.name for g in bot.guilds])
+
+    # โหมดทดสอบเท่านั้น: sync เข้าเซิร์ฟเวอร์ทดสอบ (มีผลทันที และไม่กระทบเซิร์ฟเวอร์จริง)
+    if TEST_GUILD_ID:
+        count = await sync_to_test_guild()
+        print(f"[TEST MODE] sync {count} คำสั่งเข้าเซิร์ฟเวอร์ทดสอบแล้ว")
 
 
 ########### คำสั่ง !sync (เฉพาะเจ้าของบอท) #############
 @bot.command(name="sync")
 @commands.is_owner()
 async def sync_commands(ctx: commands.Context):
-    synced = await bot.tree.sync()
-    await ctx.send(f"✅ Sync สำเร็จ {len(synced)} คำสั่ง")
+    if TEST_GUILD_ID:
+        count = await sync_to_test_guild()
+        await ctx.send(f"✅ [TEST] Sync สำเร็จ {count} คำสั่ง (เฉพาะเซิร์ฟเวอร์ทดสอบ)")
+    else:
+        synced = await bot.tree.sync()
+        await ctx.send(f"✅ Sync สำเร็จ {len(synced)} คำสั่ง")
 
 
 ########### คำสั่งกรอกข้อมูลครั้งแรก #############
@@ -248,7 +274,10 @@ async def get_my_password(interaction: discord.Interaction, user_id: int):
     await interaction.response.send_message("❌ User ID ไม่ถูกต้อง หรือคุณไม่ใช่เจ้าของบัญชีนี้!", ephemeral=True)
 
 
-# ถ้าย้ายไปรันบน VPS ลบบรรทัดนี้ได้ (ไม่ต้องใช้ Flask/cron-job.org อีก)
-my_server.server_on()
+# เปิดเว็บ Flask (สำหรับ Ping กันหลับ) เฉพาะตอนรันบน Render
+# Render ตั้งตัวแปร RENDER ให้อัตโนมัติ ส่วนในเครื่องจะไม่เปิดพอร์ตนี้
+# ถ้าย้ายไปรันบน VPS ลบส่วนนี้ได้ (ไม่ต้องใช้ Flask/cron-job.org อีก)
+if os.getenv("RENDER"):
+    my_server.server_on()
 
 bot.run(TOKEN)
